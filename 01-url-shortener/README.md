@@ -1,0 +1,33 @@
+# URL-Shortener
+
+Kurzlinks für Kampagnen, mit Klickzähler. Node.js ab Version 24, keine Abhängigkeiten.
+
+## Starten
+
+```powershell
+npm start
+```
+
+Danach http://localhost:3000 öffnen. Tests: `npm test`
+
+## API
+
+| Anfrage | Ergebnis |
+| --- | --- |
+| `POST /api/links` mit `{"url": "...", "campaign": "..."}` | `201` mit Kurzlink (`campaign` ist optional) |
+| `GET /api/links` | die neuesten 100 Links |
+| `GET /api/links/:code` | ein Link mit Klickzahl |
+| `GET /:code` | `302` zum Ziel, zählt einen Klick |
+
+## Entscheidungen
+
+- **Zufälliger Code (7 Zeichen, Base62):** nicht durchzählbar, rund 3,5 Billionen Möglichkeiten. Bei Kollision wird neu gewürfelt.
+- **Gleiche URL, neuer Code:** so hat jede Kampagne einen eigenen Zähler.
+- **`302` mit `no-store`:** ein gecachtes `301` würde weitere Klicks am Zähler vorbeileiten.
+- **SQLite:** Zählen und Nachschlagen sind eine Anweisung, gleichzeitige Klicks gehen nicht verloren.
+
+## Einstellungen
+
+Umgebungsvariablen: `PORT` (3000), `HOST` (127.0.0.1), `BASE_URL` (`http://localhost:PORT`), `DB_PATH` (`links.db`).
+
+Es gibt keine Anmeldung und kein Rate-Limit. Vor einem öffentlichen Betrieb beides ergänzen.

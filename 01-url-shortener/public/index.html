@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>URL-Shortener</title>
+<style>
+  :root { color-scheme: light dark; --accent: light-dark(#0b6b4f, #5fd3ab); --line: light-dark(#d5dbd8, #37413d); }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 56rem; margin: 0 auto; padding: 2rem 1rem; }
+  form { display: grid; gap: .75rem; grid-template-columns: 2fr 1fr auto; align-items: end; }
+  label { display: grid; gap: .25rem; font-weight: 600; }
+  input, button { font: inherit; padding: .55rem .7rem; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
+  button { background: var(--accent); color: light-dark(#fff, #06251b); border-color: transparent; cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  a { color: var(--accent); }
+  .table { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: .6rem .5rem; border-bottom: 1px solid var(--line); }
+  td.url { overflow-wrap: anywhere; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  #status { min-height: 1.5em; }
+  @media (max-width: 40rem) { form { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<h1>URL-Shortener</h1>
+<form>
+  <label>Lange URL <input name="url" type="url" required maxlength="2048" placeholder="https://example.com/aktion"></label>
+  <label>Kampagne (optional) <input name="campaign" maxlength="100"></label>
+  <button>Kürzen</button>
+</form>
+<p id="status" role="status"></p>
+<h2>Links</h2>
+<div class="table"><table>
+  <thead><tr><th>Kurzlink</th><th>Kampagne</th><th>Ziel</th><th class="num">Klicks</th></tr></thead>
+  <tbody></tbody>
+</table></div>
+<script>
+  const form = document.querySelector('form');
+  const statusLine = document.querySelector('#status');
+  const tbody = document.querySelector('tbody');
+
+  function row(link) {
+    const tr = document.createElement('tr');
+    const a = document.createElement('a');
+    Object.assign(a, { href: link.shortUrl, textContent: link.shortUrl, target: '_blank', rel: 'noopener' });
+    tr.insertCell().append(a);
+    tr.insertCell().textContent = link.campaign;
+    const url = tr.insertCell();
+    url.className = 'url';
+    url.textContent = link.url;
+    const clicks = tr.insertCell();
+    clicks.className = 'num';
+    clicks.textContent = link.clicks;
+    return tr;
+  }
+
+  async function load() {
+    const res = await fetch('/api/links');
+    if (!res.ok) throw new Error('Links konnten nicht geladen werden.');
+    const links = await res.json();
+    tbody.replaceChildren(...links.map(row));
+    if (!links.length) {
+      const cell = tbody.insertRow().insertCell();
+      cell.colSpan = 4;
+      cell.textContent = 'Noch keine Links.';
+    }
+  }
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    try {
+      const res = await fetch('/api/links', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(Object.fromEntries(new FormData(form))),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error);
+      form.reset();
+      statusLine.textContent = `Kurzlink erstellt: ${body.shortUrl}`;
+      await load();
+    } catch (error) {
+      statusLine.textContent = `Fehler: ${error.message}`;
+    }
+  });
+
+  const refresh = () => load().catch((error) => { statusLine.textContent = `Fehler: ${error.message}`; });
+  addEventListener('focus', refresh); // Updates click counts when returning from a short link.
+  refresh();
+</script>
+</body>
+</html>

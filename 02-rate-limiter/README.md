@@ -1,20 +1,34 @@
 # Rate Limiter
 
-Begrenzt Anfragen pro API-Key, ohne andere Keys zu bremsen. Node.js ab Version 24, keine Abhängigkeiten.
+Begrenzt Anfragen pro API-Key, ohne andere Keys zu bremsen. Mehrere Gateways zählen gemeinsam in Redis.
+
+```
+Client -> nginx -> Gateway (3x) -> Redis
+```
 
 ## Starten
 
 ```powershell
-npm start
+docker compose up --build
 ```
 
-Ausprobieren: 15 Anfragen schnell hintereinander, nach etwa 10 kommt `429`.
+Ausprobieren: 150 Anfragen schnell hintereinander, nach gut 60 kommt `429`.
 
 ```powershell
-1..15 | ForEach-Object { curl.exe -s -o NUL -w "%{http_code} " -H "x-api-key: demo-scraper" http://localhost:3000/api/data }
+curl.exe -s -o NUL -w "%{http_code} " -H "x-api-key: demo-scraper" "http://localhost:8080/api/data#[1-150]"
 ```
 
-Tests: `npm test`
+Redis-Ausfall ausprobieren: `docker compose stop redis`, dann dieselben Anfragen. Zurück mit `docker compose start redis`.
+
+Ohne Docker zählt `npm ci` und `npm start` im Arbeitsspeicher (http://localhost:3000). Node.js ab Version 24.
+
+## Tests
+
+```powershell
+docker compose --profile test run --rm --build test
+```
+
+Ohne Docker: `npm test`. Der Test gegen ein echtes Redis wird dann übersprungen, außer `REDIS_URL` ist gesetzt.
 
 ## API
 
@@ -30,14 +44,17 @@ Bei gültigem Key nennen `X-RateLimit-Limit` und `X-RateLimit-Remaining` die Gre
 
 ## Entscheidungen
 
-- **Token Bucket:** erlaubt kurze Bursts und begrenzt die Dauerrate. Pro Key reichen zwei Zahlen.
+- **Token Bucket:** erlaubt kurze Bursts und begrenzt die Dauerrate. In 60 s kommen höchstens `CAPACITY + 60 * REFILL_PER_SECOND` Anfragen durch.
+- **Lua-Skript in Redis:** Lesen, Rechnen und Schreiben sind ein Schritt, also zählen gleichzeitige Gateways nicht doppelt. Die Uhr kommt von Redis.
+- **Lokale Limits bei Ausfall:** ist Redis weg oder antwortet nicht innerhalb von 50 ms, erlaubt jedes Gateway seinen Anteil (`1 / GATEWAYS`). Das Gesamtlimit vervielfacht sich so nicht. Nach der Rückkehr beginnt Redis leer.
 - **Erst Key prüfen, dann zählen:** erfundene Keys bekommen keinen eigenen Eimer und füllen den Speicher nicht.
 - **Abgelehnte Anfragen kosten nichts:** nach `Retry-After` ist der Key wieder frei.
-- **Monotone Uhr:** eine Umstellung der Systemzeit verändert das Limit nicht.
-- **Zähler im Arbeitsspeicher:** genügt für einen Prozess. Mehrere Server brauchen einen gemeinsamen Speicher, etwa Redis, mit atomarer Prüfung.
+- **Ablaufzeit in Redis:** ein unbenutzter Eimer verschwindet, sobald er wieder voll wäre.
 
 ## Einstellungen
 
-Umgebungsvariablen: `PORT` (3000), `HOST` (127.0.0.1), `API_KEYS` (kommagetrennt), `CAPACITY` (10), `REFILL_PER_SECOND` (5).
+Umgebungsvariablen für Compose: `GATEWAYS` (3, zugleich Anzahl der Container), `API_KEYS` (kommagetrennt), `CAPACITY` (60), `REFILL_PER_SECOND` (10). `CAPACITY / GATEWAYS` muss mindestens 1 sein.
+
+Für `npm start` zusätzlich: `PORT` (3000), `HOST` (127.0.0.1), `REDIS_URL` (leer: Arbeitsspeicher).
 
 Die voreingestellten Keys sind öffentlich und nur für lokale Versuche. Anfragen ohne gültigen Key werden abgelehnt, aber nicht begrenzt.

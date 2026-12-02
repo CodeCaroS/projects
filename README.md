@@ -7,3 +7,5 @@ Hier liegt nur eigener Code, keine Quizfragen oder Antworten.
 | --- | --- | --- |
 | 1 | URL-Shortener | [01-url-shortener](01-url-shortener) |
 | 2 | Rate Limiter | [02-rate-limiter](02-rate-limiter) |
+
+Jedes Projekt startet in seinem Ordner mit `docker compose up --build`.

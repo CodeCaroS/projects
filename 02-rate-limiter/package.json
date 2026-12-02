@@ -2,9 +2,14 @@
   "name": "rate-limiter",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "start": "node src/main.ts",
-    "test": "node --test test/app.test.ts"
+    "test": "node --test test/app.test.ts test/redis.test.ts"
+  },
+  "dependencies": {
+    "redis": "^6.4.0"
   }
 }

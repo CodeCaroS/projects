@@ -1,8 +1,10 @@
 import { createServer } from 'node:http';
-import type { Limiter } from './limiter.ts';
+import type { Decision } from './limiter.ts';
 
-export function createApp(limiter: Limiter, apiKeys: ReadonlySet<string>) {
-  return createServer((req, res) => {
+type AnyLimiter = { capacity: number; take(key: string): Decision | Promise<Decision> };
+
+export function createApp(limiter: AnyLimiter, apiKeys: ReadonlySet<string>) {
+  return createServer(async (req, res) => {
     const json = (status: number, body: unknown) => {
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify(body));
@@ -12,7 +14,7 @@ export function createApp(limiter: Limiter, apiKeys: ReadonlySet<string>) {
     const key = req.headers['x-api-key'];
     if (typeof key !== 'string' || !apiKeys.has(key)) return json(401, { error: 'Unknown API key' });
 
-    const { allowed, remaining, retryAfterMs } = limiter.take(key);
+    const { allowed, remaining, retryAfterMs } = await limiter.take(key);
     res.setHeader('x-ratelimit-limit', limiter.capacity);
     res.setHeader('x-ratelimit-remaining', remaining);
     if (!allowed) {

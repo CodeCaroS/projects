@@ -1,15 +1,27 @@
 import { createLimiter } from './limiter.ts';
+import { connectRedis } from './redis-client.ts';
+import { createRedisLimiter } from './redis-limiter.ts';
 import { createApp } from './server.ts';
 
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? '127.0.0.1';
 // The default keys are public and only meant for local trials.
 const apiKeys = new Set((process.env.API_KEYS ?? 'demo-customer,demo-scraper').split(',').filter(Boolean));
-const limiter = createLimiter({
-  capacity: Number(process.env.CAPACITY ?? 10),
-  refillPerSecond: Number(process.env.REFILL_PER_SECOND ?? 5),
+const limit = {
+  capacity: Number(process.env.CAPACITY ?? 60),
+  refillPerSecond: Number(process.env.REFILL_PER_SECOND ?? 10),
+};
+const gateways = Number(process.env.GATEWAYS ?? 1);
+// Alone, each gateway may only hand out its share, or the limit would multiply.
+const local = createLimiter({
+  capacity: limit.capacity / gateways,
+  refillPerSecond: limit.refillPerSecond / gateways,
 });
+const redisUrl = process.env.REDIS_URL;
+const limiter = redisUrl
+  ? createRedisLimiter({ ...limit, evaluate: connectRedis(redisUrl).evaluate, fallback: local })
+  : local;
 
 createApp(limiter, apiKeys).listen(port, host, () => {
-  console.log(`Rate limiter: http://localhost:${port}/api/data`);
+  console.log(`Rate limiter on port ${port}, limits in ${redisUrl ? 'Redis' : 'memory'}`);
 });

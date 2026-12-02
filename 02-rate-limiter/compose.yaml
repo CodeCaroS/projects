@@ -1,0 +1,44 @@
+services:
+  proxy:
+    image: nginx:stable-alpine
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - gateway
+    restart: unless-stopped
+
+  gateway:
+    build: .
+    init: true
+    environment:
+      REDIS_URL: redis://redis:6379
+      GATEWAYS: ${GATEWAYS:-3}
+      API_KEYS: ${API_KEYS:-demo-customer,demo-scraper}
+      CAPACITY: ${CAPACITY:-60}
+      REFILL_PER_SECOND: ${REFILL_PER_SECOND:-10}
+    deploy:
+      replicas: ${GATEWAYS:-3}
+    restart: unless-stopped
+
+  # Counts are short-lived, so nothing is written to disk. Not reachable from outside.
+  redis:
+    image: redis:8-alpine
+    command: redis-server --save "" --appendonly no
+    healthcheck:
+      test: redis-cli ping | grep -q PONG
+      interval: 2s
+      retries: 10
+    restart: unless-stopped
+
+  test:
+    profiles: [test]
+    build:
+      context: .
+      target: test
+    environment:
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy

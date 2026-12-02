@@ -5,8 +5,10 @@ Kurzlinks für Kampagnen, mit Klickzähler. Node.js ab Version 24, keine Abhäng
 ## Starten
 
 ```powershell
-npm start
+docker compose up --build
 ```
+
+Ohne Docker: `npm start`. In Docker liegen die Links im Volume `links`.
 
 Danach http://localhost:3000 öffnen. Tests: `npm test`
 

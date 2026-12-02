@@ -1,0 +1,12 @@
+services:
+  app:
+    build: .
+    init: true
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - links:/data
+    restart: unless-stopped
+
+volumes:
+  links:

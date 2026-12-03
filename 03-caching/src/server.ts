@@ -6,6 +6,7 @@ type Deps = {
   cache: Cache<Product>;
   setPrice: (id: number, priceCents: number) => Promise<Product | null>;
   queries: () => number;
+  moreStats?: () => object;
   browserMaxAge?: number; // seconds a browser may reuse a product page
 };
 
@@ -30,12 +31,12 @@ async function readPrice(req: IncomingMessage): Promise<number | null> {
   }
 }
 
-export function createApp({ cache, setPrice, queries, browserMaxAge = 5 }: Deps) {
+export function createApp({ cache, setPrice, queries, moreStats = () => ({}), browserMaxAge = 5 }: Deps) {
   return createServer(async (req, res) => {
     try {
       const path = (req.url ?? '/').split('?')[0];
       if (path === '/stats' && req.method === 'GET') {
-        return json(res, 200, { ...cache.stats, databaseQueries: queries() });
+        return json(res, 200, { ...cache.stats, ...moreStats(), databaseQueries: queries() });
       }
       const match = path.match(/^\/products\/([1-9]\d{0,8})$/);
       if (!match) return json(res, 404, { error: 'Not found' });

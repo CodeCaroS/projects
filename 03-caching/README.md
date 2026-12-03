@@ -40,7 +40,7 @@ Ohne Docker: `npm test`. Der Test gegen echtes Postgres und Redis wird dann übe
 | --- | --- |
 | `GET /products/:id` | Produkt, `X-Cache: HIT` oder `MISS` |
 | `PUT /products/:id` mit `{"priceCents": 499}` | neuer Preis, Cache-Eintrag wird gelöscht |
-| `GET /stats` | Treffer, Fehlgriffe, Datenbankabfragen |
+| `GET /stats` | Treffer, Fehlgriffe, Datenbankabfragen, Treffer im lokalen Cache |
 
 ## Entscheidungen
 
@@ -54,14 +54,16 @@ Ohne Docker: `npm test`. Der Test gegen echtes Postgres und Redis wird dann übe
 - **Nicht vorhandene Produkte:** werden 5 s gemerkt, damit Anfragen auf erfundene IDs nicht jedes Mal die Datenbank treffen.
 - **Ansturm auf einen kalten Schlüssel:** gleichzeitige Anfragen teilen sich eine Datenbankabfrage.
 - **Schreiben während eines Ladevorgangs:** Ein Wert, der vor der Preisänderung gelesen wurde, kommt nicht in den Cache.
-- **Redis weg oder langsamer als 50 ms:** Die App liest direkt aus Postgres. Langsamer, aber erreichbar.
+- **Redis weg oder langsamer als 50 ms:** Die App nutzt einen kleinen lokalen Cache (1.000 Produkte, je 5 s). So trifft der Ausfall nicht die volle Last auf Postgres. Redis wird nur einmal pro Sekunde erneut versucht, also wartet nicht jede Anfrage das Zeitlimit ab.
+- **Preisänderung während des Ausfalls:** Die App merkt sich den Schlüssel und löscht ihn in Redis, sobald Redis zurück ist. Sonst käme dort der alte Preis wieder.
 - **Browser:** darf ein Produkt 5 s behalten. Ein neuer Preis ist also nach spätestens 5 s überall sichtbar.
 
 ## Grenzen
 
+- Der lokale Cache gehört je einem App-Prozess. Eine Preisänderung über eine andere Instanz sieht er erst nach höchstens 5 s.
 - Ansturm und Schreibschutz wirken je App-Prozess. Mehrere App-Instanzen lesen bei einem kalten Schlüssel je einmal. Eine Preisänderung über die eine kann bei der anderen einen alten Wert für höchstens eine Cache-Lebensdauer zurücklassen.
 - Die Zugangsdaten für Postgres sind nur für lokale Versuche.
 
 ## Einstellungen
 
-`CACHE_TTL_SECONDS` (60), `MISS_TTL_SECONDS` (5). Für `npm start` zusätzlich `PORT` (3000), `HOST` (127.0.0.1), `DATABASE_URL`, `REDIS_URL`.
+`CACHE_TTL_SECONDS` (60), `MISS_TTL_SECONDS` (5), `LOCAL_CACHE_ENTRIES` (1000), `LOCAL_CACHE_TTL_SECONDS` (5). Für `npm start` zusätzlich `PORT` (3000), `HOST` (127.0.0.1), `DATABASE_URL`, `REDIS_URL`.

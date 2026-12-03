@@ -1,0 +1,21 @@
+import { createCache } from './cache.ts';
+import { connectDatabase, type Product } from './db.ts';
+import { connectRedisStore } from './redis-store.ts';
+import { createApp } from './server.ts';
+
+const port = Number(process.env.PORT ?? 3000);
+const host = process.env.HOST ?? '127.0.0.1';
+const db = await connectDatabase(process.env.DATABASE_URL ?? 'postgres://shop:shop@localhost:5432/shop');
+const { store } = connectRedisStore(process.env.REDIS_URL ?? 'redis://localhost:6379');
+const cache = createCache<Product>({
+  store,
+  load: (id) => db.getProduct(id),
+  ttlMs: Number(process.env.CACHE_TTL_SECONDS ?? 60) * 1000,
+  missTtlMs: Number(process.env.MISS_TTL_SECONDS ?? 5) * 1000,
+});
+
+createApp({ cache, setPrice: (id, price) => db.setPrice(id, price), queries: () => db.queries }).listen(
+  port,
+  host,
+  () => console.log(`Shop on port ${port}`),
+);

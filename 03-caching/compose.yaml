@@ -1,0 +1,57 @@
+services:
+  app:
+    build: .
+    init: true
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      DATABASE_URL: postgres://shop:shop@db:5432/shop
+      REDIS_URL: redis://cache:6379
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-60}
+      MISS_TTL_SECONDS: ${MISS_TTL_SECONDS:-5}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Product data. Credentials are for local trials only; nothing is published outside Docker.
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop
+      POSTGRES_DB: shop
+    volumes:
+      - products:/var/lib/postgresql
+    healthcheck:
+      test: pg_isready -U shop -d shop
+      interval: 2s
+      retries: 15
+    restart: unless-stopped
+
+  # When full, Redis drops the least recently used product, not new writes.
+  cache:
+    image: redis:8-alpine
+    command: redis-server --save "" --appendonly no --maxmemory 64mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: redis-cli ping | grep -q PONG
+      interval: 2s
+      retries: 10
+    restart: unless-stopped
+
+  test:
+    profiles: [test]
+    build:
+      context: .
+      target: test
+    environment:
+      DATABASE_URL: postgres://shop:shop@db:5432/shop
+      REDIS_URL: redis://cache:6379
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+
+volumes:
+  products:

@@ -1,0 +1,26 @@
+# A one-server stand-in for a CDN: keeps what the app marks as cacheable.
+proxy_cache_path /var/cache/nginx/pastes keys_zone=pastes:10m max_size=1g inactive=1d use_temp_path=off;
+
+# Purge: a request carrying the token skips the cached copy, and the fresh answer replaces it.
+# An empty token would match every request, so nginx refuses to start with one (duplicate key).
+map $http_x_purge_token $purge_request {
+    ""                0;
+    "${PURGE_TOKEN}"  1;
+    default           0;
+}
+
+server {
+    listen 80;
+    client_max_body_size 2m; # the app answers 413 itself above 1 MB
+
+    location / {
+        proxy_pass http://app:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Purge-Token "";
+        proxy_cache pastes;
+        proxy_cache_key $scheme$proxy_host$uri; # the app ignores ?query, so one copy per paste and one purge covers it
+        proxy_cache_bypass $purge_request;
+        proxy_cache_lock on; # a viral miss goes to the app once, the rest wait for that copy
+        add_header X-CDN-Cache $upstream_cache_status always;
+    }
+}

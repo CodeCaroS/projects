@@ -1,0 +1,69 @@
+# Pastebin
+
+Text einfügen, Link teilen. Wer den Link hat, kann lesen. Pastes ändern sich nie, laufen nach einem Jahr ab und lassen sich vom Ersteller löschen.
+
+```
+Browser -> CDN (nginx) -> App -> Postgres (Zeile) + Object Storage (Text)
+```
+
+## Starten
+
+```powershell
+docker compose up --build
+```
+
+Ausprobieren:
+
+```powershell
+curl.exe --data-binary "@README.md" -H "content-type: text/plain" http://localhost:8080/pastes
+curl.exe -i http://localhost:8080/<id>
+```
+
+Beim zweiten Abruf steht `X-CDN-Cache: HIT`: Die App sieht die Anfrage gar nicht.
+
+Löschen mit dem `deleteToken` aus der Antwort beim Anlegen:
+
+```powershell
+curl.exe -i -X DELETE -H "Authorization: Bearer <deleteToken>" http://localhost:8080/<id>
+```
+
+## Tests
+
+```powershell
+docker compose --profile test run --rm --build test
+```
+
+Ohne Docker: `npm test`. Der Test gegen echtes Postgres und Object Storage wird dann übersprungen.
+
+## API
+
+| Anfrage | Ergebnis |
+| --- | --- |
+| `POST /pastes` mit Text (höchstens 1 MB) | `201` mit `id`, `url`, `expiresAt`, `deleteToken` |
+| `GET /<id>` | der Text, `404` wenn unbekannt, abgelaufen oder gelöscht |
+| `DELETE /<id>` mit `Authorization: Bearer <deleteToken>` | `204`, ohne Token `401`, falscher Token `403` |
+| `GET /stats` | Pastes, Lesezugriffe, Treffer im Speicher, Zugriffe auf den Storage |
+
+## Entscheidungen
+
+- **Zeile und Text getrennt:** Postgres hält pro Paste nur ID, Größe und Ablaufdatum. Der Text liegt im Object Storage (hier SeaweedFS mit S3-Schnittstelle). Ein Jahr Pastes sind rund 3,65 TB: klein für Object Storage, groß für eine Datenbank.
+- **Erst Zeile, dann Upload:** Die ID wird in der Datenbank reserviert, bevor der Text hochgeladen wird. So überschreibt ein Upload nie eine fremde Paste. Scheitert der Upload, wird die Zeile wieder gelöscht.
+- **ID:** 8 zufällige Zeichen aus 62, rund 2·10¹⁴ Möglichkeiten. Nicht erratbar, Kollision wird neu gewürfelt.
+- **CDN lange, Browser kurz:** `Cache-Control: public, s-maxage=<bis Ablauf>, max-age=60`. Das CDN hält eine Paste bis zum Ablauf, denn es lässt sich purgen. Browser lassen sich nicht purgen, sie behalten sie höchstens 1 Minute.
+- **Löschen:** Wer anlegt, bekommt einmal einen Lösch-Token; die Datenbank speichert nur dessen Hash. Beim Löschen gehen Text, Zeile und Kopie im App-Speicher weg, danach wird die URL im CDN gepurgt. Ein Abruf, der genau beim Löschen läuft, bringt die Paste nicht zurück.
+- **404 kurz cachen:** „Gibt es nicht“ darf das CDN 1 Minute behalten. Ein gelöschter viraler Link schickt so nicht jede Anfrage zur App.
+- **Purge im Stand-in:** nginx OSS hat keine Purge-API. Eine Anfrage mit `X-Purge-Token` überspringt die Kopie, die frische Antwort (404) ersetzt sie. Ohne Token geht das nicht.
+- **Viraler Link:** Das CDN beantwortet fast alle Abrufe. Verpasst es, lässt es nur eine Anfrage zur App durch (`proxy_cache_lock`). In der App teilen sich gleichzeitige Abrufe einen Storage-Zugriff, beliebte Pastes bleiben im Speicher (64 MB, LRU, große Pastes ausgenommen).
+- **Sicher ausliefern:** immer `text/plain`, mit `nosniff` und `sandbox`. Ein eingefügtes `<script>` wird nie ausgeführt.
+- **Ablauf:** Abgelaufene Pastes sind sofort weg. Einmal pro Stunde löscht die App Text und Zeile.
+
+## Grenzen
+
+- Keine Anmeldung, kein Rate-Limit, kein Missbrauchsschutz. Wer den Lösch-Token verliert, kann nicht mehr löschen.
+- Der voreingestellte `PURGE_TOKEN` ist öffentlich, nur für lokale Versuche.
+- Das CDN ist ein einzelner nginx, kein Netz aus vielen Standorten.
+- Object Storage und Postgres laufen ohne Zugangsschutz, nur für lokale Versuche.
+
+## Einstellungen
+
+`LIFETIME_DAYS` (365), `HOT_MB` (64), `BASE_URL`, `PURGE_TOKEN`. Für `npm start` zusätzlich `PORT` (3000), `HOST` (127.0.0.1), `DATABASE_URL`, `S3_ENDPOINT`, `S3_BUCKET` (`pastes`).

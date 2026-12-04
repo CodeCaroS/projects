@@ -49,24 +49,30 @@ export async function connectBlobs(endpoint: string, bucket: string): Promise<Bl
     endpoint,
     region: 'us-east-1',
     forcePathStyle: true,
+    // Without limits the SDK retries for about 12 s before a reader sees an error.
+    maxAttempts: 2,
+    // throwOnRequestTimeout: otherwise a slow answer only logs a warning and the reader keeps waiting.
+    requestHandler: { connectionTimeout: 500, requestTimeout: 1500, throwOnRequestTimeout: true },
     // Local trial storage without accounts; real object storage needs real credentials.
     credentials: {
       accessKeyId: process.env.S3_ACCESS_KEY ?? 'local',
       secretAccessKey: process.env.S3_SECRET_KEY ?? 'local',
     },
   });
-  // Storage may still be starting: try for up to 30 s.
+  // Storage may still be starting, and a fresh one needs a while before the first write works.
+  // Wait up to 60 s until a test object can be written, so the app only serves once storage does.
   for (let attempt = 1; ; attempt++) {
     try {
-      await s3.send(new HeadBucketCommand({ Bucket: bucket }));
+      try {
+        await s3.send(new HeadBucketCommand({ Bucket: bucket }));
+      } catch (error) {
+        if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 404) throw error;
+        await s3.send(new CreateBucketCommand({ Bucket: bucket }));
+      }
+      await s3.send(new PutObjectCommand({ Bucket: bucket, Key: '.ready', Body: 'ok' }));
       break;
     } catch (error) {
-      const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
-      if (status === 404) {
-        await s3.send(new CreateBucketCommand({ Bucket: bucket }));
-        break;
-      }
-      if (attempt === 30) throw error;
+      if (attempt === 60) throw error;
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }

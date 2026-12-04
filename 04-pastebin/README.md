@@ -55,6 +55,7 @@ Ohne Docker: `npm test`. Der Test gegen echtes Postgres und Object Storage wird 
 - **Purge im Stand-in:** nginx OSS hat keine Purge-API. Eine Anfrage mit `X-Purge-Token` überspringt die Kopie, die frische Antwort (404) ersetzt sie. Ohne Token geht das nicht.
 - **Viraler Link:** Das CDN beantwortet fast alle Abrufe. Verpasst es, lässt es nur eine Anfrage zur App durch (`proxy_cache_lock`). In der App teilen sich gleichzeitige Abrufe einen Storage-Zugriff, beliebte Pastes bleiben im Speicher (64 MB, LRU, große Pastes ausgenommen).
 - **Sicher ausliefern:** immer `text/plain`, mit `nosniff` und `sandbox`. Ein eingefügtes `<script>` wird nie ausgeführt.
+- **Storage gestört:** höchstens 2 Versuche mit 0,5 s für den Verbindungsaufbau und 1,5 s pro Anfrage. Ist der Storage weg, kommt nach rund 1 s ein `503`, hängt er, nach rund 3 s. Ohne Grenzen wartete ein Leser fast 12 s. Beim Start wartet die App, bis der Storage schreiben kann; ein frisches SeaweedFS braucht dafür einige Sekunden.
 - **Ablauf:** Abgelaufene Pastes sind sofort weg. Einmal pro Stunde löscht die App Text und Zeile.
 
 ## Grenzen

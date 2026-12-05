@@ -4,8 +4,9 @@ export type Product = { id: number; name: string; priceCents: number; updatedAt:
 
 const COLUMNS = 'id, name, price_cents AS "priceCents", updated_at AS "updatedAt"';
 
-export async function connectDatabase(url: string, products = 10_000) {
-  const pool = new pg.Pool({ connectionString: url, max: 10 });
+/** A hanging database or a full pool turns into errors after timeoutMs, never a request that waits forever. */
+export async function connectDatabase(url: string, products = 10_000, timeoutMs = 2000) {
+  const pool = new pg.Pool({ connectionString: url, max: 10, connectionTimeoutMillis: timeoutMs, query_timeout: timeoutMs });
   pool.on('error', (error) => console.error('Database connection lost:', error.message));
   let queries = 0;
 

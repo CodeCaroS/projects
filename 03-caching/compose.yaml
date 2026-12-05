@@ -12,6 +12,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      cache:
+        condition: service_healthy
     restart: unless-stopped
 
   # Product data. Credentials are for local trials only; nothing is published outside Docker.

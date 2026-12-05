@@ -11,7 +11,8 @@ import pg from 'pg';
 import type { Blobs, Rows } from './pastes.ts';
 
 export async function connectRows(url: string): Promise<Rows & { close(): Promise<void> }> {
-  const pool = new pg.Pool({ connectionString: url, max: 10 });
+  // Like storage: a database that hangs answers with an error (503), not with a request that never ends.
+  const pool = new pg.Pool({ connectionString: url, max: 10, connectionTimeoutMillis: 2000, query_timeout: 5000 });
   pool.on('error', (error) => console.error('Database connection lost:', error.message));
   await pool.query(`CREATE TABLE IF NOT EXISTS pastes (
     id text PRIMARY KEY,
@@ -92,5 +93,15 @@ export async function connectBlobs(endpoint: string, bucket: string): Promise<Bl
     async remove(key) {
       await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
     },
+  };
+}
+
+// A real CDN has a purge API. The nginx stand-in refetches the URL instead: the fresh 404 replaces the copy.
+export function cdnPurge(cdn: string, token: string, timeoutMs = 2000) {
+  return async (id: string) => {
+    // Bounded, so a hanging CDN cannot keep the owner's DELETE waiting.
+    const res = await fetch(`${cdn}/${id}`, { headers: { 'x-purge-token': token }, signal: AbortSignal.timeout(timeoutMs) });
+    await res.arrayBuffer();
+    if (res.status !== 404) throw new Error(`CDN answered ${res.status}`);
   };
 }

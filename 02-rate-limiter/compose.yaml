@@ -18,6 +18,9 @@ services:
       API_KEYS: ${API_KEYS:-demo-customer,demo-scraper}
       CAPACITY: ${CAPACITY:-60}
       REFILL_PER_SECOND: ${REFILL_PER_SECOND:-10}
+    depends_on:
+      redis:
+        condition: service_healthy # otherwise every start begins on local limits
     deploy:
       replicas: ${GATEWAYS:-3}
     restart: unless-stopped

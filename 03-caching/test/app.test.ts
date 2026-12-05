@@ -7,11 +7,12 @@ import { createApp } from '../src/server.ts';
 
 const rows = new Map<number, Product>([[1, { id: 1, name: 'Mug', priceCents: 900, updatedAt: '2026-12-03' }]]);
 let queries = 0;
+let deletes = 0;
 const data = new Map<string, string>();
 const store: Store = {
   get: async (key) => data.get(key) ?? null,
   set: async (key, value) => data.set(key, value),
-  del: async (key) => data.delete(key),
+  del: async (key) => (deletes++, data.delete(key)),
 };
 const cache = createCache<Product>({
   store,
@@ -75,4 +76,10 @@ test('rejects bad input and unknown products', async () => {
 test('reports hits, misses and database queries', async () => {
   const stats = await (await fetch(`${origin}/stats`)).json();
   assert.ok(stats.hits >= 1 && stats.misses >= 2 && stats.databaseQueries >= 3, JSON.stringify(stats));
+});
+
+test('a price change for an unknown product touches no cache entry', async () => {
+  const before = deletes;
+  assert.equal((await put('/products/12345', '{"priceCents":1}')).status, 404);
+  assert.equal(deletes, before);
 });

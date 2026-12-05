@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
+import pg from 'pg';
 import { connectDatabase } from '../src/db.ts';
 import { createLinks } from '../src/links.ts';
 import { connectRedisStore } from '../src/redis-store.ts';
@@ -32,4 +33,19 @@ test('with real Postgres and Redis', { skip: !DATABASE_URL || !REDIS_URL }, asyn
     const ttl = await client.pTTL(`link:${code}`);
     assert.ok(ttl > 0 && ttl <= 60_000, `ttl ${ttl}`);
   });
+});
+test('replicas starting at once all create the schema', { skip: !DATABASE_URL }, async (t) => {
+  // A fresh, empty schema, so the tables really are created in parallel and not found already.
+  const schema = `start_${Date.now()}`;
+  const admin = new pg.Client(DATABASE_URL);
+  await admin.connect();
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  t.after(async () => {
+    await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+    await admin.end();
+  });
+  const url = new URL(DATABASE_URL!);
+  url.searchParams.set('options', `-c search_path=${schema}`);
+  const replicas = await Promise.all(Array.from({ length: 8 }, () => connectDatabase(url.href)));
+  await Promise.all(replicas.map((db) => db.close()));
 });

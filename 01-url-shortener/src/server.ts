@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Link, Store } from './store.ts';
@@ -5,18 +6,35 @@ import type { Link, Store } from './store.ts';
 const MAX_BODY = 8 * 1024;
 const MAX_URL = 2048;
 const MAX_CAMPAIGN = 100;
-const page = readFileSync(new URL('../public/index.html', import.meta.url));
+const page = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+
+// Only the page's own inline script and style may run, so injected markup could not execute.
+const inlineHash = (tag: string) => {
+  const content = page.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))?.[1] ?? '';
+  return `'sha256-${createHash('sha256').update(content).digest('base64')}'`;
+};
+const csp = [
+  "default-src 'none'",
+  `script-src ${inlineHash('script')}`,
+  `style-src ${inlineHash('style')}`,
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
 
 class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  headers: Record<string, string>;
+  constructor(status: number, message: string, headers: Record<string, string> = {}) {
     super(message);
     this.status = status;
+    this.headers = headers;
   }
 }
 
-function json(res: ServerResponse, status: number, body: unknown) {
-  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+function json(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
   res.end(JSON.stringify(body));
 }
 
@@ -25,11 +43,13 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
     throw new HttpError(415, 'Content-Type must be application/json');
   }
+  // The unread rest of a large body would break the next request on this connection, so close it.
+  const tooLarge = new HttpError(413, 'Request body too large', { connection: 'close' });
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw new HttpError(413, 'Request body too large');
+    if (size > MAX_BODY) throw tooLarge;
     chunks.push(chunk);
   }
   let body: unknown;
@@ -68,7 +88,7 @@ export function createApp(store: Store, baseUrl: string) {
     const reading = req.method === 'GET' || req.method === 'HEAD';
 
     if (path === '/' && reading) {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp });
       return res.end(page);
     }
     if (path === '/api/links' && req.method === 'POST') {
@@ -93,12 +113,17 @@ export function createApp(store: Store, baseUrl: string) {
         return res.end();
       }
     }
+    if (path === '/api/links') throw new HttpError(405, 'Method not allowed', { allow: 'GET, HEAD, POST' });
+    if (!reading && (path === '/' || stats || short)) {
+      throw new HttpError(405, 'Method not allowed', { allow: 'GET, HEAD' });
+    }
     throw new HttpError(404, 'Not found');
   }
 
   return createServer((req, res) => {
+    res.setHeader('x-content-type-options', 'nosniff');
     route(req, res).catch((error: unknown) => {
-      if (error instanceof HttpError) return json(res, error.status, { error: error.message });
+      if (error instanceof HttpError) return json(res, error.status, { error: error.message }, error.headers);
       console.error(error);
       json(res, 500, { error: 'Internal server error' });
     });

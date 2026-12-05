@@ -57,6 +57,9 @@ Ohne Docker: `npm test`. Der Test gegen echtes Postgres und Redis wird dann übe
 - **Redis weg oder langsamer als 50 ms:** Die App nutzt einen kleinen lokalen Cache (1.000 Produkte, je 5 s). So trifft der Ausfall nicht die volle Last auf Postgres. Redis wird nur einmal pro Sekunde erneut versucht, also wartet nicht jede Anfrage das Zeitlimit ab.
 - **Preisänderung während des Ausfalls:** Die App merkt sich den Schlüssel und löscht ihn in Redis, sobald Redis zurück ist. Sonst käme dort der alte Preis wieder.
 - **Browser:** darf ein Produkt 5 s behalten. Ein neuer Preis ist also nach spätestens 5 s überall sichtbar.
+- **Postgres hängt oder alle 10 Verbindungen sind belegt:** Nach 2 s antwortet die App mit 503, statt die Anfrage ewig warten zu lassen.
+- **Unbekannte ID im `PUT`:** 404, der Cache bleibt unberührt. So legt niemand mit erfundenen IDs Einträge im Speicher der App an.
+- **Beenden (`docker compose stop`):** Laufende Anfragen werden fertig, dann schließt die App Redis und die Datenbankverbindungen. Docker sieht über einen Healthcheck, ob die App antwortet.
 
 ## Grenzen
 

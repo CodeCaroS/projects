@@ -11,4 +11,7 @@ CMD ["npm", "test"]
 
 FROM base
 ENV HOST=0.0.0.0
+# Healthy once the tables exist and the port is open; nginx waits for that.
+HEALTHCHECK --interval=2s --timeout=2s --retries=15 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3000/stats').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "src/main.ts"]

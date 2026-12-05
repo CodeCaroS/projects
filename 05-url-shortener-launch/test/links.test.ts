@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { Agent, request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { createLinks, type Database, type Store } from '../src/links.ts';
-import { createApp } from '../src/server.ts';
+import { createApp, drain } from '../src/server.ts';
 
 function fakes() {
   const rows = new Map<string, { url: string; clicks: number }>();
@@ -171,4 +173,80 @@ test('overlapping flushes do not lose a batch', async () => {
   await links.flush();
   assert.equal(f.rows.get(a)?.clicks, 2);
   assert.equal(links.pendingClicks(), 0);
+});
+
+test('a taken short code is retried with a new one', async () => {
+  const codes = ['AAAAAAA', 'AAAAAAA', 'BBBBBBB'];
+  const f = fakes();
+  const links = createLinks({ db: f.db, cache: f.cache, linkTtlMs: 1000, missTtlMs: 1000, newCode: () => codes.shift()! });
+  assert.equal(await links.create('https://first.example/'), 'AAAAAAA');
+  assert.equal(await links.create('https://second.example/'), 'BBBBBBB');
+  assert.equal(await links.visit('AAAAAAA'), 'https://first.example/', 'the first link is not overwritten');
+  const stuck = createLinks({ db: f.db, cache: f.cache, linkTtlMs: 1000, missTtlMs: 1000, newCode: () => 'AAAAAAA' });
+  await assert.rejects(stuck.create('https://third.example/'), /No free short code/);
+});
+
+async function listen(links: ReturnType<typeof setup>['links']) {
+  const server = createApp(links, 'https://sho.rt');
+  server.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  return { server, origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+}
+
+test('HTTP: no links that disguise or hide their target', async (t) => {
+  const { server, origin } = await listen(setup().links);
+  t.after(() => server.close());
+  const post = (url: string) =>
+    fetch(`${origin}/api/links`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }) });
+  for (const url of [
+    'https://bank.example@evil.example/login', // looks like the bank
+    'https://user:pw@example.com/',
+    'https://sho.rt/AAAAAAA', // a short link to a short link
+    'https://SHO.RT:443/x',
+    'data:text/html,<script>alert(1)</script>',
+    'ftp://example.com/',
+  ]) {
+    assert.equal((await post(url)).status, 400, url);
+  }
+  assert.equal((await post('https://example.com/@user')).status, 201, 'an @ in the path is fine');
+});
+
+test('HTTP: a body split inside a character keeps the character', async (t) => {
+  const { server, origin } = await listen(setup().links);
+  t.after(() => server.close());
+  const body = Buffer.from(JSON.stringify({ url: 'https://example.com/größe' }));
+  const cut = body.indexOf(Buffer.from('ö')) + 1; // between the two bytes of ö
+  const req = request(`${origin}/api/links`, { method: 'POST', headers: { 'content-type': 'application/json' } });
+  req.write(body.subarray(0, cut));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  req.end(body.subarray(cut));
+  const [res] = await once(req, 'response');
+  let text = '';
+  for await (const chunk of res) text += chunk;
+  const { code } = JSON.parse(text);
+  const target = await fetch(`${origin}/${code}`, { redirect: 'manual' });
+  assert.equal(target.headers.get('location'), 'https://example.com/gr%C3%B6%C3%9Fe');
+});
+
+test('shutdown: running requests finish and are counted before the last flush', async () => {
+  const f = fakes();
+  const links = createLinks({ db: f.db, cache: f.cache, linkTtlMs: 1000, missTtlMs: 1000 });
+  const code = await links.create('https://example.com/');
+  const find = f.db.find;
+  let release!: () => void;
+  f.db.find = async (c) => (await new Promise<void>((r) => (release = r)), find(c)); // a slow lookup
+  const { server, origin } = await listen(links);
+  const agent = new Agent({ keepAlive: true }); // like nginx: the connection stays open
+  const idle = await fetch(`${origin}/stats`); // a second, idle keep-alive connection
+  await idle.arrayBuffer();
+  const pending = new Promise<number>((resolve) =>
+    request(`${origin}/${code}`, { agent }, (res) => (res.resume(), resolve(res.statusCode!))).end(),
+  );
+  while (!release) await new Promise((resolve) => setTimeout(resolve, 5));
+  const drained = drain(server, 5000);
+  release();
+  assert.equal(await pending, 302);
+  await drained; // resolves although both clients would keep their connections
+  assert.equal(await links.flush(), 1);
+  agent.destroy();
 });

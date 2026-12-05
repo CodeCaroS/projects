@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { isCode, type Links } from './links.ts';
 
 const MAX_BODY = 4096;
@@ -9,8 +9,9 @@ function json(res: ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
-async function readUrl(req: IncomingMessage): Promise<string | null> {
+async function readUrl(req: IncomingMessage, ownHost: string): Promise<string | null> {
   if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') return null;
+  req.setEncoding('utf8'); // a character split across two chunks stays whole
   let body = '';
   for await (const chunk of req) {
     body += chunk;
@@ -19,19 +20,25 @@ async function readUrl(req: IncomingMessage): Promise<string | null> {
   try {
     const { url } = JSON.parse(body);
     if (typeof url !== 'string' || !URL.canParse(url)) return null;
-    const { protocol, href } = new URL(url);
-    return (protocol === 'http:' || protocol === 'https:') && href.length <= MAX_URL ? href : null;
+    const { protocol, href, username, password, host } = new URL(url);
+    if (protocol !== 'http:' && protocol !== 'https:') return null;
+    // "https://bank.example@evil.example" looks like the bank but goes to evil.example.
+    if (username || password) return null;
+    // A short link to a short link hides the real target and can loop.
+    if (host === ownHost) return null;
+    return href.length <= MAX_URL ? href : null;
   } catch {
     return null;
   }
 }
 
 export function createApp(links: Links, baseUrl: string) {
+  const ownHost = new URL(baseUrl).host;
   return createServer(async (req, res) => {
     try {
       const path = (req.url ?? '/').split('?')[0];
       if (path === '/api/links' && req.method === 'POST') {
-        const url = await readUrl(req);
+        const url = await readUrl(req, ownHost);
         if (!url) return json(res, 400, { error: 'Send JSON {"url": "http(s)://..."} with Content-Type application/json' });
         const code = await links.create(url);
         return json(res, 201, { code, shortUrl: `${baseUrl}/${code}` });
@@ -59,4 +66,20 @@ export function createApp(links: Links, baseUrl: string) {
       if (!res.headersSent) json(res, 503, { error: 'Service unavailable' });
     }
   });
+}
+
+/**
+ * Stops taking connections and lets running requests finish, so their clicks are counted.
+ * Keep-alive connections (nginx holds many) are closed as soon as they are idle; after ms the rest is cut.
+ */
+export function drain(server: Server, ms: number) {
+  const idle = setInterval(() => server.closeIdleConnections(), 100);
+  const cut = setTimeout(() => server.closeAllConnections(), ms);
+  return new Promise<void>((resolve) =>
+    server.close(() => {
+      clearInterval(idle);
+      clearTimeout(cut);
+      resolve();
+    }),
+  );
 }

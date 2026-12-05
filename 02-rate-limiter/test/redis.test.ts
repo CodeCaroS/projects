@@ -60,4 +60,15 @@ test('with a real Redis', { skip: !process.env.REDIS_URL }, async (t) => {
     await new Promise((resolve) => setTimeout(resolve, last.retryAfterMs + 20));
     assert.equal((await gateway().take(key)).allowed, true);
   });
+
+  await t.test('a stalled Redis is answered locally within the timeout', async () => {
+    const stalled = connectRedis(process.env.REDIS_URL!);
+    t.after(() => stalled.client.destroy());
+    if (!stalled.client.isReady) await once(stalled.client, 'ready');
+    await redis.client.sendCommand(['CLIENT', 'PAUSE', '300', 'WRITE']);
+    const limiter = createRedisLimiter({ ...settings, evaluate: stalled.evaluate, fallback: share() });
+    const start = performance.now();
+    assert.equal((await limiter.take(key)).allowed, true);
+    assert.ok(performance.now() - start < 200, `took ${performance.now() - start} ms`);
+  });
 });

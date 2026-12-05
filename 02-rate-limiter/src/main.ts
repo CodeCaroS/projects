@@ -18,10 +18,11 @@ const local = createLimiter({
   refillPerSecond: limit.refillPerSecond / gateways,
 });
 const redisUrl = process.env.REDIS_URL;
-const limiter = redisUrl
-  ? createRedisLimiter({ ...limit, evaluate: connectRedis(redisUrl).evaluate, fallback: local })
-  : local;
+const redis = redisUrl ? connectRedis(redisUrl) : undefined;
+const limiter = redis ? createRedisLimiter({ ...limit, evaluate: redis.evaluate, fallback: local }) : local;
 
-createApp(limiter, apiKeys).listen(port, host, () => {
-  console.log(`Rate limiter on port ${port}, limits in ${redisUrl ? 'Redis' : 'memory'}`);
+const server = createApp(limiter, apiKeys).listen(port, host, () => {
+  console.log(`Rate limiter on port ${port}, limits in ${redis ? 'Redis' : 'memory'}`);
 });
+// On `docker compose stop`: finish open requests, then let go of Redis so the process can end.
+process.once('SIGTERM', () => server.close(() => redis?.client.destroy()));

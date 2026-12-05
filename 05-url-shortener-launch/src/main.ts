@@ -1,7 +1,7 @@
 import { connectDatabase } from './db.ts';
 import { createLinks } from './links.ts';
 import { connectRedisStore } from './redis-store.ts';
-import { createApp } from './server.ts';
+import { createApp, drain } from './server.ts';
 
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? '127.0.0.1';
@@ -18,10 +18,14 @@ setInterval(() => db.pruneBatches().catch(() => {}), 3600 * 1000).unref();
 
 const server = createApp(links, baseUrl).listen(port, host, () => console.log(`Short links on port ${port}`));
 
-// On shutdown, write the clicks still in memory before exiting.
+// On shutdown, let running requests finish (at most 3 s), then write the clicks still in memory.
+// Otherwise a request still waiting for its lookup would count a click after the last flush.
+let stopping = false;
 async function shutdown() {
+  if (stopping) return; // SIGINT after SIGTERM must not start a second flush loop
+  stopping = true;
   clearInterval(timer);
-  server.close();
+  await drain(server, 3000);
   for (let attempt = 0; attempt < 5 && links.pendingClicks() > 0; attempt++) {
     await flush();
     if (links.pendingClicks() > 0) await new Promise((resolve) => setTimeout(resolve, 500));

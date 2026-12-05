@@ -30,7 +30,7 @@ Ohne Docker: `npm test`. Der Test gegen echtes Postgres und Redis wird dann übe
 
 | Anfrage | Ergebnis |
 | --- | --- |
-| `POST /api/links` mit `{"url": "..."}` | `201` mit `code` und `shortUrl` |
+| `POST /api/links` mit `{"url": "..."}` | `201` mit `code` und `shortUrl`; `400` für alles außer http(s), über 2.048 Zeichen, mit Benutzername (`https://bank.example@evil.example`) oder auf den Shortener selbst |
 | `GET /:code` | `302` zum Ziel, zählt den Klick |
 | `GET /api/links/:code` | Klicks, inklusive der noch nicht geschriebenen |
 | `GET /stats` | Weiterleitungen, Cache-Treffer, Datenbank-Lookups, offene Klicks (je Instanz) |
@@ -41,9 +41,11 @@ Ohne Docker: `npm test`. Der Test gegen echtes Postgres und Redis wird dann übe
 - **Mehrere App-Instanzen:** Die App hält keinen Zustand, den eine andere bräuchte. `APPS` legt die Anzahl fest (3).
 - **Lesen über Redis:** Links ändern sich nie. Redis hält sie einen Tag, unbekannte Codes 30 s. Gleichzeitige Fehlgriffe auf denselben Code teilen sich eine Datenbankabfrage pro Instanz.
 - **Klicks bündeln:** Jede Instanz zählt im Speicher und schreibt einmal pro Sekunde alle Klicks in einer Anweisung. Bei 13.650 Klicks pro Sekunde sind das 3 Schreibvorgänge pro Sekunde statt 13.650.
-- **Nichts verlieren, nichts doppelt:** Scheitert das Schreiben, bleibt der Stapel im Speicher und wird mit derselben ID erneut gesendet. Postgres bucht jede ID nur einmal, auch wenn ein abgebrochener Versuch doch angekommen war. Beim Herunterfahren schreibt die App zuerst alle offenen Klicks.
+- **Nichts verlieren, nichts doppelt:** Scheitert das Schreiben, bleibt der Stapel im Speicher und wird mit derselben ID erneut gesendet. Postgres bucht jede ID nur einmal, auch wenn ein abgebrochener Versuch doch angekommen war. Beim Herunterfahren nimmt die App keine Verbindungen mehr an, lässt laufende Anfragen bis zu 3 s fertig werden und schreibt danach alle offenen Klicks.
 - **Zeitlimits:** Datenbankabfragen geben nach 2 s auf, Verbindungsaufbau nach 1 s. Ein eingefrorenes Postgres blockiert so weder Weiterleitungen noch das Herunterfahren.
 - **Redis weg oder langsamer als 50 ms:** Weiterleitungen lesen direkt aus Postgres. Langsamer, aber erreichbar.
+- **Start mehrerer Instanzen:** Alle legen beim Start die Tabellen an. Eine Sperre in Postgres (Advisory Lock) lässt sie nacheinander ran, sonst scheitert gelegentlich eine mit `duplicate key`.
+- **nginx:** Fragt Docker-DNS alle 5 s neu, neu gestartete oder zusätzliche Instanzen (`--scale app=4`) bekommen also sofort Verkehr. Leere Verbindungen hält nginx 4 s, kürzer als Node (5 s), sonst gibt es vereinzelt 502. Eine gestoppte Instanz wird nach 1 s übersprungen. nginx startet erst, wenn die Instanzen gesund sind.
 
 ## Grenzen
 

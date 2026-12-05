@@ -36,19 +36,19 @@ test('stores the row in the database and the text in object storage', async () =
   const { id, expiresAt, deleteToken } = await pastes.create(Buffer.from('hello'));
   assert.ok(deleteToken.length >= 32);
   assert.notEqual(table.get(id)?.deleteTokenHash, deleteToken, 'only the hash is stored');
-  assert.match(id, /^[0-9A-Za-z]{8}$/);
+  assert.match(id, /^[0-9A-Za-z]{12}$/);
   assert.equal(table.get(id)?.size, 5);
   assert.equal(objects.get(id)?.toString(), 'hello');
   assert.equal(expiresAt.toISOString(), '2027-12-04T12:00:00.000Z');
 });
 
 test('a taken id is never overwritten', async () => {
-  const ids = ['AAAAAAAA', 'AAAAAAAA', 'BBBBBBBB'];
+  const ids = ['AAAAAAAAAAAA', 'AAAAAAAAAAAA', 'BBBBBBBBBBBB'];
   const { pastes, objects } = setup({ newId: () => ids.shift()! });
   await pastes.create(Buffer.from('first'));
   const second = await pastes.create(Buffer.from('second'));
-  assert.equal(second.id, 'BBBBBBBB');
-  assert.equal(objects.get('AAAAAAAA')?.toString(), 'first');
+  assert.equal(second.id, 'BBBBBBBBBBBB');
+  assert.equal(objects.get('AAAAAAAAAAAA')?.toString(), 'first');
 });
 
 test('a failed upload leaves no row behind', async () => {
@@ -122,10 +122,11 @@ test('HTTP: create, read with long-lived cache headers, reject bad input', async
   assert.equal((await fetch(`${origin}/pastes`, { method: 'POST', body: '' })).status, 400);
   assert.equal((await fetch(`${origin}/pastes`, { method: 'POST', body: Buffer.alloc(MAX_BYTES + 1) })).status, 413);
   assert.equal((await fetch(`${origin}/pastes`, { method: 'POST', body: Buffer.alloc(MAX_BYTES) })).status, 201);
-  assert.equal((await fetch(`${origin}/ZZZZZZZZ`)).status, 404);
+  assert.equal((await fetch(`${origin}/ZZZZZZZZZZZZ`)).status, 404);
   assert.equal((await fetch(`${origin}/short`)).status, 404);
+  assert.equal((await fetch(`${origin}/AAAAAAAA`)).status, 404, 'old 8-character ids are too easy to guess');
   assert.equal((await fetch(`${origin}/${id}`, { method: 'PUT' })).status, 405);
-  const gone = await fetch(`${origin}/ZZZZZZZZ`);
+  const gone = await fetch(`${origin}/ZZZZZZZZZZZZ`);
   assert.equal(gone.headers.get('cache-control'), 'public, max-age=60');
 });
 
@@ -191,6 +192,57 @@ test('HTTP delete: 401 without token, 403 with a wrong one, 204 with the right o
   const del = (auth?: string) => fetch(`${origin}/${id}`, { method: 'DELETE', headers: auth ? { authorization: auth } : {} });
   assert.equal((await del()).status, 401);
   assert.equal((await del('Bearer wrong')).status, 403);
-  assert.equal((await del(`Bearer ${deleteToken}`)).status, 204);
+  assert.equal((await del(`bearer ${deleteToken}`)).status, 204, 'the scheme name is case-insensitive');
   assert.equal((await fetch(`${origin}/${id}`)).status, 404);
+});
+
+test('an upload that times out after landing leaves no object behind', async () => {
+  const f = setup();
+  const put = f.blobs.put;
+  f.blobs.put = async (key, body) => {
+    await put(key, body);
+    throw new Error('request timed out');
+  };
+  await assert.rejects(f.pastes.create(Buffer.from('x')), /timed out/);
+  assert.equal(f.table.size, 0);
+  assert.equal(f.objects.size, 0);
+});
+
+test('a delete that fails in storage still stops serving from app memory', async () => {
+  const f = setup();
+  const { id, deleteToken } = await f.pastes.create(Buffer.from('secret'));
+  await f.pastes.read(id); // now in app memory
+  f.blobs.remove = async () => {
+    throw new Error('storage down');
+  };
+  await assert.rejects(f.pastes.delete(id, deleteToken), /storage down/);
+  assert.equal(await f.pastes.read(id), null);
+});
+
+test('a deleted id does not stay marked forever: a new paste with it can be read', async () => {
+  const f = setup({ newId: () => 'AAAAAAAAAAAA' });
+  const first = await f.pastes.create(Buffer.from('first'));
+  await f.pastes.delete(first.id, first.deleteToken);
+  const second = await f.pastes.create(Buffer.from('second'));
+  assert.equal((await f.pastes.read(second.id))?.text.toString(), 'second');
+});
+
+test('after a delete overlapped by a read, the id is unmarked once that read ends', async () => {
+  const f = setup({ newId: () => 'AAAAAAAAAAAA' });
+  const { id, deleteToken } = await f.pastes.create(Buffer.from('old'));
+  const get = f.blobs.get;
+  let release!: () => void;
+  f.blobs.get = async (key) => {
+    const text = await get(key);
+    await new Promise<void>((r) => (release = r));
+    return text;
+  };
+  const reading = f.pastes.read(id);
+  await new Promise((r) => setTimeout(r, 0));
+  await f.pastes.delete(id, deleteToken);
+  f.blobs.get = get;
+  await f.pastes.create(Buffer.from('new'));
+  release();
+  assert.equal(await reading, null, 'the old read still sees the delete');
+  assert.equal((await f.pastes.read(id))?.text.toString(), 'new');
 });

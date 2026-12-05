@@ -20,8 +20,16 @@ const cache = createCache<Product>({
   missTtlMs: Number(process.env.MISS_TTL_SECONDS ?? 5) * 1000,
 });
 
-createApp({ cache, setPrice: (id, price) => db.setPrice(id, price), queries: () => db.queries, moreStats: () => stats }).listen(
-  port,
-  host,
-  () => console.log(`Shop on port ${port}`),
-);
+const server = createApp({ cache, setPrice: (id, price) => db.setPrice(id, price), queries: () => db.queries, moreStats: () => stats });
+server.listen(port, host, () => console.log(`Shop on port ${port}`));
+
+// docker stop: finish running requests, then close Redis and the database pool.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.once(signal, () => {
+    console.log('Shutting down');
+    server.close(async () => {
+      redis.client.destroy();
+      await db.close();
+    });
+  });
+}

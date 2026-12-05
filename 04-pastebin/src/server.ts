@@ -37,7 +37,7 @@ export function createApp(pastes: Pastes, baseUrl: string, now = () => Date.now(
       const id = path.slice(1);
       if (!isId(id)) return json(res, 404, { error: 'Not found' });
       if (req.method === 'DELETE') {
-        const token = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
+        const token = req.headers.authorization?.match(/^Bearer +(\S+)$/i)?.[1]; // the scheme name is case-insensitive
         if (!token) return json(res, 401, { error: 'Send the delete token as Authorization: Bearer <token>' });
         const result = await pastes.delete(id, token);
         if (result === 'missing') return json(res, 404, { error: 'No such paste' });

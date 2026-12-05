@@ -8,7 +8,8 @@ services:
     environment:
       PURGE_TOKEN: ${PURGE_TOKEN:-local-purge-token}
     depends_on:
-      - app
+      app:
+        condition: service_healthy
     restart: unless-stopped
 
   app:
@@ -16,7 +17,7 @@ services:
     init: true
     environment:
       BASE_URL: http://localhost:8080
-      DATABASE_URL: postgres://paste:paste@db:5432/paste
+      DATABASE_URL: postgres://paste:${POSTGRES_PASSWORD:-paste}@db:5432/paste
       S3_ENDPOINT: http://storage:8333
       CDN_PURGE_URL: http://cdn
       PURGE_TOKEN: ${PURGE_TOKEN:-local-purge-token}
@@ -27,12 +28,12 @@ services:
         condition: service_started
     restart: unless-stopped
 
-  # Paste rows. Credentials are for local trials only; nothing is published outside Docker.
+  # Paste rows. The default password is for local trials only (POSTGRES_PASSWORD overrides it); the port is not published.
   db:
     image: postgres:18-alpine
     environment:
       POSTGRES_USER: paste
-      POSTGRES_PASSWORD: paste
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-paste}
       POSTGRES_DB: paste
     volumes:
       - rows:/var/lib/postgresql
@@ -56,7 +57,7 @@ services:
       context: .
       target: test
     environment:
-      DATABASE_URL: postgres://paste:paste@db:5432/paste
+      DATABASE_URL: postgres://paste:${POSTGRES_PASSWORD:-paste}@db:5432/paste
       S3_ENDPOINT: http://storage:8333
     depends_on:
       db:

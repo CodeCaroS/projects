@@ -10,13 +10,17 @@ export async function connectDatabase(url: string): Promise<Database & { pruneBa
     query_timeout: 2000,
   });
   pool.on('error', (error) => console.error('Database connection lost:', error.message));
-  await pool.query(`CREATE TABLE IF NOT EXISTS links (
+  // All replicas start at once, and two parallel CREATE TABLE IF NOT EXISTS can still collide
+  // ("duplicate key ... pg_type_typname_nsp_index"). One query string runs as one transaction,
+  // so the advisory lock lets the replicas create the tables one after the other.
+  await pool.query(`SELECT pg_advisory_xact_lock(hashtext('url-shortener schema'));
+  CREATE TABLE IF NOT EXISTS links (
     code text PRIMARY KEY,
     url text NOT NULL,
     clicks bigint NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL DEFAULT now()
-  )`);
-  await pool.query(`CREATE TABLE IF NOT EXISTS click_batches (
+  );
+  CREATE TABLE IF NOT EXISTS click_batches (
     id uuid PRIMARY KEY,
     written_at timestamptz NOT NULL DEFAULT now()
   )`);

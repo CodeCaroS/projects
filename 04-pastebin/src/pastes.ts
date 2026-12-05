@@ -17,8 +17,9 @@ export type Blobs = {
 };
 
 const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-export const randomId = () => Array.from({ length: 8 }, () => ALPHABET[randomInt(62)]).join(''); // 62^8 ≈ 2·10^14
-export const isId = (value: string) => /^[0-9A-Za-z]{8}$/.test(value);
+// 62^12 ≈ 3·10^21: even with a billion pastes, a guess hits one only about once in 3·10^12 tries.
+export const randomId = () => Array.from({ length: 12 }, () => ALPHABET[randomInt(62)]).join('');
+export const isId = (value: string) => /^[0-9A-Za-z]{12}$/.test(value);
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 
 type Options = {
@@ -81,6 +82,8 @@ export function createPastes({ rows, blobs, lifetimeMs, hotBytes, now = () => ne
         try {
           await blobs.put(id, text);
         } catch (error) {
+          // A timed-out upload may still have landed; nothing else would ever remove those bytes.
+          await blobs.remove(id).catch(() => {});
           await rows.remove(id).catch(() => {});
           throw error;
         }
@@ -128,10 +131,15 @@ export function createPastes({ rows, blobs, lifetimeMs, hotBytes, now = () => ne
       const given = Buffer.from(hash(token));
       if (!timingSafeEqual(given, Buffer.from(row.deleteTokenHash))) return 'forbidden';
       deleted.add(id);
+      forget(id); // first, so app memory stops serving it even if the storage delete fails
       await blobs.remove(id);
       await rows.remove(id);
-      forget(id);
+      // Without the row no new read finds the paste; only a read already running still needs the mark.
+      const running = inflight.get(id);
       inflight.delete(id);
+      const unmark = () => deleted.delete(id); // else the set grows with every delete
+      if (running) running.then(unmark, unmark);
+      else unmark();
       stats.deleted++;
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {

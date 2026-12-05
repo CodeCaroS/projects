@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 import { createApp } from '../src/server.ts';
@@ -82,4 +84,51 @@ test('retries on a code collision and gives up cleanly', () => {
   assert.equal(colliding.get('same')?.url, 'https://a.example/');
   assert.throws(() => colliding.create('https://c.example/', ''), /No free short code/);
   colliding.close();
+});
+
+test('keeps the connection usable after an oversized body', async () => {
+  for (let i = 0; i < 3; i++) {
+    const res = await post({ url: 'https://e.com', pad: 'x'.repeat(100_000) });
+    assert.equal(res.status, 413);
+    assert.equal(res.headers.get('connection'), 'close');
+    assert.equal((await fetch(`${origin}/api/links`)).status, 200);
+    assert.equal((await fetch(`${origin}/api/links`)).status, 200);
+  }
+});
+
+test('answers wrong methods with 405 and Allow', async () => {
+  const cases = [
+    ['/api/links', 'DELETE', 'GET, HEAD, POST'],
+    ['/', 'POST', 'GET, HEAD'],
+    ['/abc', 'DELETE', 'GET, HEAD'],
+    ['/api/links/abc', 'PUT', 'GET, HEAD'],
+  ];
+  for (const [path, method, allow] of cases) {
+    const res = await fetch(`${origin}${path}`, { method });
+    assert.equal(res.status, 405, `${method} ${path}`);
+    assert.equal(res.headers.get('allow'), allow);
+  }
+  assert.equal((await fetch(`${origin}/no/such/path`, { method: 'POST' })).status, 404);
+});
+
+test('sends security headers', async () => {
+  const res = await fetch(origin);
+  const csp = res.headers.get('content-security-policy') ?? '';
+  assert.match(csp, /script-src 'sha256-[\w+/]+=*'/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.doesNotMatch(csp, /unsafe-inline/);
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal((await visit('unknown')).headers.get('x-content-type-options'), 'nosniff');
+});
+
+// Windows cannot deliver SIGTERM to a child process, it kills it right away.
+test('shuts down cleanly on SIGTERM', { skip: process.platform === 'win32' }, async () => {
+  const child = spawn(process.execPath, ['src/main.ts'], {
+    cwd: new URL('..', import.meta.url),
+    env: { ...process.env, PORT: '0', DB_PATH: ':memory:' },
+  });
+  await once(child.stdout, 'data');
+  child.kill('SIGTERM');
+  const [code] = await once(child, 'exit');
+  assert.equal(code, 0);
 });

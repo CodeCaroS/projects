@@ -50,6 +50,7 @@ Bei gültigem Key nennen `X-RateLimit-Limit` und `X-RateLimit-Remaining` die Gre
 - **Erst Key prüfen, dann zählen:** erfundene Keys bekommen keinen eigenen Eimer und füllen den Speicher nicht.
 - **Abgelehnte Anfragen kosten nichts:** nach `Retry-After` ist der Key wieder frei.
 - **Ablaufzeit in Redis:** ein unbenutzter Eimer verschwindet, sobald er wieder voll wäre.
+- **Neustarts ohne Abbrüche:** bei `SIGTERM` beantwortet ein Gateway noch offene Anfragen und endet dann. nginx fragt das Docker-DNS alle 5 s neu, neu gestartete Gateways bekommen also wieder Anfragen.
 
 ## Einstellungen
 

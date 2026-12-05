@@ -12,4 +12,6 @@ CMD ["npm", "test"]
 
 FROM base
 ENV HOST=0.0.0.0
+HEALTHCHECK --interval=5s --timeout=2s --retries=3 \
+  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT ?? 3000}/stats`).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "src/main.ts"]

@@ -53,8 +53,10 @@ export function createApp({ cache, setPrice, queries, moreStats = () => ({}), br
         const priceCents = await readPrice(req);
         if (priceCents === null) return json(res, 400, { error: 'priceCents must be a whole number of cents, 0 or more' });
         const product = await setPrice(id, priceCents);
+        // Unknown id: nothing changed, so nothing to drop (and no write marker per made-up id).
+        if (!product) return json(res, 404, { error: 'No such product' });
         await cache.invalidate(id); // after the write, so no reader can refill the old price
-        return product ? json(res, 200, product) : json(res, 404, { error: 'No such product' });
+        return json(res, 200, product);
       }
       json(res, 405, { error: 'Method not allowed' }, { allow: 'GET, PUT' });
     } catch (error) {

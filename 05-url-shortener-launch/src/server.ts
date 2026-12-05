@@ -1,0 +1,62 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { isCode, type Links } from './links.ts';
+
+const MAX_BODY = 4096;
+const MAX_URL = 2048;
+
+function json(res: ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+async function readUrl(req: IncomingMessage): Promise<string | null> {
+  if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') return null;
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > MAX_BODY) return null;
+  }
+  try {
+    const { url } = JSON.parse(body);
+    if (typeof url !== 'string' || !URL.canParse(url)) return null;
+    const { protocol, href } = new URL(url);
+    return (protocol === 'http:' || protocol === 'https:') && href.length <= MAX_URL ? href : null;
+  } catch {
+    return null;
+  }
+}
+
+export function createApp(links: Links, baseUrl: string) {
+  return createServer(async (req, res) => {
+    try {
+      const path = (req.url ?? '/').split('?')[0];
+      if (path === '/api/links' && req.method === 'POST') {
+        const url = await readUrl(req);
+        if (!url) return json(res, 400, { error: 'Send JSON {"url": "http(s)://..."} with Content-Type application/json' });
+        const code = await links.create(url);
+        return json(res, 201, { code, shortUrl: `${baseUrl}/${code}` });
+      }
+      if (path === '/stats' && req.method === 'GET') return json(res, 200, { ...links.stats, pendingClicks: links.pendingClicks() });
+
+      const stats = path.match(/^\/api\/links\/([0-9A-Za-z]{7})$/);
+      if (stats && req.method === 'GET') {
+        const clicks = await links.clicks(stats[1]);
+        return clicks === null ? json(res, 404, { error: 'Not found' }) : json(res, 200, { code: stats[1], clicks });
+      }
+
+      const code = path.slice(1);
+      if (req.method === 'GET' && isCode(code)) {
+        const url = await links.visit(code);
+        if (url) {
+          // 302 and no-store: every click comes back here and is counted.
+          res.writeHead(302, { location: url, 'cache-control': 'no-store' });
+          return res.end();
+        }
+      }
+      json(res, 404, { error: 'Not found' });
+    } catch (error) {
+      console.error(error);
+      if (!res.headersSent) json(res, 503, { error: 'Service unavailable' });
+    }
+  });
+}
